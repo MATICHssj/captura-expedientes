@@ -1,0 +1,12 @@
+Librerías de terceros incluidas en esta carpeta (todas de código abierto, se usan sin cambios salvo donde se indica):
+
+- pdf.js 3.11.174 (pdf.min.js, pdf.worker.min.js) — Mozilla — Apache License 2.0
+- tesseract.js 5.1.1 (tesseract.min.js, tesseract-worker.min.js) — Apache License 2.0
+  Cambio: en tesseract-worker.min.js se corrigió una línea de initialize() que usaba el contenido del idioma
+  (l.data) en lugar de su nombre (l.code) al cargar el idioma desde memoria.
+- tesseract.js-core 5.1.1 (core/*.wasm.js) — motor Tesseract OCR compilado a WebAssembly — Apache License 2.0
+- Datos de idioma español (spa.traineddata, tessdata 4.0.0_best_int, guardado en base64) — Apache License 2.0
+- JSZip 3.10.1 — MIT o GPLv3 (a elección)
+- pako 2.1.0 — MIT y Zlib
+- UTIF.js 3.1.0 — MIT
+- heic2any 0.0.4 — MIT
