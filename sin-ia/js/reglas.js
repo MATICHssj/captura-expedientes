@@ -16,18 +16,98 @@ R.limpio = limpio;
 /* ============================================================
    Renglones con posición (de pdf.js o del OCR)
    ============================================================ */
-/** items de pdf.js ({str, transform, width}) → renglones de arriba a abajo: {t, P, x0, x1, y, h, segs, mapa}. */
-R.renglones = function (items, alto) {
-  const ps = [];
-  for (const it of items) {
-    const s = it.str || "";
-    if (!s.trim()) continue;
-    const tr = it.transform || [1, 0, 0, 1, 0, 0];
-    if (Math.abs(tr[1]) > Math.abs(tr[0]) * 0.5 || tr[0] < 0) continue;      // texto girado (marcas de agua, textos verticales)
+/** Caracteres que se ven igual pero no son iguales: ligaduras (ﬁ), espacios duros, guiones y signos menos tipográficos,
+ *  números de ancho completo, comillas curvas. */
+const normalizar = (s) => String(s || "").normalize("NFKC")
+  .replace(/[\u00a0\u2000-\u200b\u202f\u205f\u3000]/g, " ").replace(/[\u2010-\u2015\u2212\ufe58\ufe63\uff0d]/g, "-")
+  .replace(/[\u2018\u2019\u201a\u2032]/g, "'").replace(/[\u201c\u201d\u201e\u2033]/g, '"').replace(/[\u200c\u200d\u2060\ufeff\u00ad]/g, "");
+R.normalizar = normalizar;
+/** "S a l d o   A n t e r i o r" → "Saldo Anterior" (algunos PDF separan cada letra con un espacio). */
+const letrasSueltas = (s, min) => { const w = s.trim().split(/\s+/).filter(Boolean); return w.length >= min && w.every((x) => x.length === 1); };
+const juntarLetras = (s) => s.split(/\s{2,}/).map((p) => p.replace(/(?<=\S) (?=\S)/g, "")).join(" ");
+R.juntarLetras = juntarLetras;
+/** Multiplica dos matrices de PDF [a b c d e f]. */
+const porMatriz = (m, n) => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3],
+  m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
+/** items de pdf.js ({str, transform, width}) → renglones de arriba a abajo: {t, P, x0, x1, y, h, segs, mapa}.
+ *  vista: la matriz de la página tal como se ve (getViewport().transform); así una hoja marcada "girar 90°" se lee derecha.
+ *  Sin vista, se usa el alto de la hoja (como antes). */
+R.renglones = function (items, alto, vista) {
+  const ps = [], V = vista || [1, 0, 0, -1, 0, alto];
+  const strs = items.map((it) => normalizar(it.str));
+  const largos = strs.filter((s) => s.trim().split(/\s+/).length >= 3);
+  const espaciada = largos.length >= 4 && largos.filter((s) => letrasSueltas(s, 3)).length >= largos.length * 0.5;   // toda la hoja viene así
+  items.forEach((it, q) => {
+    let s = strs[q];
+    if (letrasSueltas(s, espaciada ? 2 : 4)) s = juntarLetras(s);
+    if (!s.trim()) return;
+    const tr = porMatriz(V, it.transform || [1, 0, 0, 1, 0, 0]);      // en la hoja como se ve: y crece hacia abajo
+    if (Math.abs(tr[1]) > Math.abs(tr[0]) * 0.5 || tr[0] < 0) return;        // texto girado (marcas de agua, textos verticales)
     const h = Math.max(4, Math.hypot(tr[2], tr[3]) || it.height || 10);
-    ps.push({ t: s, x0: tr[4], x1: tr[4] + (it.width || s.length * h * 0.5), y: alto - tr[5], h });
-  }
+    ps.push({ t: s, x0: tr[4], x1: tr[4] + (it.width || s.length * h * 0.5) * (tr[0] / Math.hypot(tr[0], tr[1]) || 1), y: tr[5], h });
+  });
   return R.armarRenglones(ps);
+};
+/* ---------- Formularios XFA (Adobe LiveCycle): el PDF solo muestra "Please wait…" y los datos van en un XML adentro ---------- */
+const XFA_ESPERA = /PLEASE\s+WAIT|IF\s+THIS\s+MESSAGE\s+IS\s+NOT\s+EVENTUALLY\s+REPLACED|POR\s+FAVOR\s+ESPERE|ESPERE\s+POR\s+FAVOR|SU\s+VISOR\s+DE\s+PDF\s+NO\s+PUEDE|TO\s+VIEW\s+THE\s+FULL\s+CONTENTS\s+OF\s+THIS\s+DOCUMENT/;
+R.pareceXfa = (paginas) => paginas.length <= 3 && paginas.every((p) => p.lineas.length < 25) && paginas.some((p) => p.lineas.some((l) => XFA_ESPERA.test(l.P)));
+/** Busca el XML de datos del formulario (xfa:datasets) dentro del PDF. inflar(bytes) descomprime un flujo /FlateDecode. */
+R.xfaDeBytes = function (bytes, inflar) {
+  let s = ""; for (let i = 0; i < bytes.length; i += 65536) s += String.fromCharCode.apply(null, bytes.subarray(i, Math.min(bytes.length, i + 65536)));
+  const re = /(?<!end)stream\r?\n/g; let m, intentos = 0;
+  while ((m = re.exec(s)) && intentos < 400) {
+    const ini = m.index + m[0].length, fin0 = s.indexOf("endstream", ini);
+    if (fin0 < 0) break;
+    const dic = s.slice(Math.max(0, m.index - 400), m.index);
+    const largo = /\/Length\s+(\d+)(?!\s+\d+\s+R)/.exec(dic.slice(dic.lastIndexOf("<<")));
+    let fin = fin0;                                    // el salto de línea antes de "endstream" no es del flujo
+    if (largo && ini + +largo[1] <= fin0) fin = ini + +largo[1];
+    else while (fin > ini && (s[fin - 1] === "\n" || s[fin - 1] === "\r") && fin0 - fin < 2) fin--;
+    re.lastIndex = fin0 + 9;
+    if (fin - ini > 8e6 || /\/(Image|XObject|Font|FontFile)/.test(dic.slice(dic.lastIndexOf("<<")))) continue;
+    intentos++;
+    let txt = s.slice(ini, fin);
+    if (/FlateDecode/.test(dic.slice(dic.lastIndexOf("<<")))) { try { const d = inflar(bytes.subarray(ini, fin)); if (!d) continue; txt = new TextDecoder("utf-8").decode(d); } catch { continue; } }
+    if (/<xfa:datasets|<xfa:data\b/.test(txt)) return txt;
+  }
+  return null;
+};
+/** XML de datos XFA → renglones "Etiqueta: valor" (los nombres de campo se vuelven etiquetas: txtCorreoElectronico → Correo Electronico). */
+R.lineasXfa = function (xml) {
+  const cuerpo = (/<xfa:data\b[^>]*>([\s\S]*?)<\/xfa:data>/.exec(xml) || [, xml])[1];
+  const ent = (t) => t.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_, n) => String.fromCharCode(+n)).replace(/&amp;/g, "&");
+  const nombre = (n) => n.replace(/^[a-z]+:/, "").replace(/^(txt|fld|tf|dt|cb|chk|dd|ddl|num|dec|rb|cmb|lbl|campo|field)(?=[A-Z_\d])/, "").replace(/[_.\-]+/g, " ")
+    .replace(/([a-záéíóúñ])([A-ZÁÉÍÓÚÑ])/g, "$1 $2").replace(/([A-ZÁÉÍÓÚÑ]+)([A-ZÁÉÍÓÚÑ][a-záéíóúñ])/g, "$1 $2").replace(/(\D)(\d+)$/, "$1 $2").trim();
+  const out = [], tagRe = /<(\/?)([A-Za-z_][\w.\-:]*)([^>]*?)(\/?)>|([^<]+)/g; let m, pila = [], texto = "";
+  while ((m = tagRe.exec(cuerpo))) {
+    if (m[5] != null) { texto += m[5]; continue; }
+    const [, cierra, tag, , sola] = m;
+    if (sola) { pila.push(tag); pila.pop(); continue; }
+    if (!cierra) { if (pila.length && texto.trim() === "") texto = ""; pila.push(tag); const n = nombre(tag); if (pila.length > 1 && n.split(" ").length >= 1) out.push({ grupo: n, nivel: pila.length }); texto = ""; continue; }
+    const v = limpio(ent(texto)); texto = "";
+    const n = nombre(pila.pop() || tag);
+    const prev = out[out.length - 1];
+    if (prev && prev.grupo === n) out.pop();           // era hoja, no grupo
+    if (v) out.push({ etq: n, v });
+  }
+  return R.lineasDeTexto(out.map((x) => (x.grupo ? x.grupo.toUpperCase() : `${x.etq}: ${x.v}`)).join("\n"));
+};
+/** Si el PDF es un formulario XFA, sus datos como una página de texto (o null). */
+R.paginaXfa = function (bytes, inflar) {
+  const xml = R.xfaDeBytes(bytes, inflar);
+  if (!xml) return null;
+  const lineas = R.lineasXfa(xml);
+  return lineas.filter((l) => /:/.test(l.t)).length ? { etiqueta: "datos del formulario XFA", n: 1, lineas, campos: [], ocr: false, xfa: true } : null;
+};
+/** Una página de pdf.js → {lineas, campos}. Es lo mismo en la página web y en las pruebas. */
+R.paginaPDF = async function (page, n) {
+  const vp = page.getViewport({ scale: 1 });
+  const tc = await page.getTextContent();
+  const items = tc.items.filter((it) => typeof it.str === "string");
+  const lineas = R.renglones(items, vp.height, vp.transform);
+  const vistaH = page.getViewport({ scale: 1, rotation: 0 }).height;
+  const campos = R.camposFormulario(await page.getAnnotations().catch(() => []), items, vistaH);
+  return { etiqueta: `página ${n}`, n, lineas, campos, ocr: false, ancho: vp.width, alto: vp.height };
 };
 /** Agrupa piezas {t, x0, x1, y, h} en renglones. También lo usa el OCR (palabras con su caja). */
 R.armarRenglones = function (ps) {
@@ -124,6 +204,8 @@ R.fechas = function (P0) {
   while ((m = re1.exec(P))) if (+m[2] >= 1 && +m[2] <= 12) push(m, m[1], +m[2], m[3]);
   const re2 = new RegExp(`(?<!\\d)(\\d{1,2})\\s?(?:[\\/\\-.]|\\s)?\\s?(?:DE\\s+)?${MES_RE}\\.?(?:\\s?(?:[\\/\\-.,]|\\s)?\\s?(?:DE(?:L)?\\s+)?(\\d{4}|\\d{2}(?![\\d:])))?(?![A-Z])`, "g");
   while ((m = re2.exec(P))) push(m, m[1], MESES[m[2]], m[3]);
+  const re4 = new RegExp(`(?<![A-Z])${MES_RE}\\.?\\s?(\\d{1,2})(?:\\s?,\\s?|\\s+DE(?:L)?\\s+|\\s+)(\\d{4})(?!\\d)`, "g");
+  while ((m = re4.exec(P))) push(m, m[2], MESES[m[1]], m[3]);
   const re3 = /(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)/g;
   while ((m = re3.exec(P))) out.push({ d: +m[3], m: +m[2], y: +m[1], i: m.index, j: m.index + m[0].length });
   // quitar las que se encimen (se queda la más larga)
@@ -253,6 +335,9 @@ const BANCOS = [
   ["Mifel", /\bMIFEL\b/], ["Multiva", /\bMULTIVA\b/], ["Banco del Bienestar", /\bBANCO DEL BIENESTAR\b/], ["Spin by OXXO", /\bSPIN BY OXXO\b|\bSPIN\b/],
   ["Klar", /\bKLAR\b/], ["Ualá", /\bUALA\b/], ["albo", /\bALBO\b/], ["Openbank", /\bOPENBANK\b/], ["Compartamos", /\bCOMPARTAMOS\b/], ["Banco Famsa", /\bFAMSA\b/],
   ["Bansefi", /\bBANSEFI\b/], ["CIBanco", /\bCIBANCO\b/], ["Banca Mifel", /\bBANCA MIFEL\b/], ["Sabadell", /\bSABADELL\b/], ["Intercam", /\bINTERCAM\b/],
+  ["Bansí", /\bBANSI\b/], ["Stori", /\bSTORI\b/], ["Revolut", /\bREVOLUT\b/], ["Fondeadora", /\bFONDEADORA\b/], ["Cuenca", /\bCUENCA\b(?= ?(?:TECNOLOGIA|APP|\n|$))/],
+  ["Banco Base", /\bBANCO BASE\b/], ["Monex", /\bMONEX\b/], ["Invex", /\bINVEX\b/], ["Ve por Más", /\bVE POR MAS\b|\bBX\+/], ["Banjército", /\bBANJERCITO\b/],
+  ["Consubanco", /\bCONSUBANCO\b/], ["Bancrea", /\bBANCREA\b/], ["Actinver", /\bACTINVER\b/], ["Vexi", /\bVEXI\b/],
 ];
 const MARCAS = ["Nissan", "Volkswagen", "VW", "Chevrolet", "Toyota", "Kia", "Hyundai", "Mazda", "Honda", "Ford", "MG", "Chirey", "JAC", "BYD", "Renault", "Peugeot", "SEAT",
   "Cupra", "Suzuki", "Mitsubishi", "Jeep", "RAM", "Dodge", "Chrysler", "Fiat", "BMW", "Audi", "Mercedes-Benz", "Mercedes Benz", "Mercedes", "Mini", "Volvo", "Subaru",
@@ -296,9 +381,11 @@ const evid = (l) => limpio(l.t).slice(0, 160);
 const ETQ_EDO = {
   saldo_inicial: [/SALDO\s+(?:DEL\s+PERIODO\s+)?ANTERIOR/g, /SALDO\s+INICIAL(?:\s+DEL\s+PERIODO)?/g, /SALDO\s+AL\s+INICIO(?:\s+DEL\s+PERIODO)?/g, /SALDO\s+(?:DEL\s+)?MES\s+ANTERIOR/g],
   total_depositos_abonos: [/TOTAL\s+(?:DE\s+)?(?:DEPOSITOS|ABONOS)(?:\s*\/\s*(?:DEPOSITOS|ABONOS))?/g, /(?:\(\s*\+\s*\)\s*)?DEPOSITOS\s*(?:\/|Y)\s*ABONOS(?:\s*\(\s*\+\s*\))?/g,
-    /(?:\(\s*\+\s*\)\s*|\+\s*)?(?:DEPOSITOS|ABONOS)(?:\s*\(\s*\+\s*\))?(?!\s*(?:EN\s+EFECTIVO|POR|DE\s+NOMINA))/g, /(?:\(\s*\+\s*\)\s*)?CREDITOS\b/g, /\bENTRADAS\b/g, /DINERO\s+QUE\s+(?:ENTRO|RECIBISTE)/g],
+    /(?:\(\s*\+\s*\)\s*|\+\s*)?(?:DEPOSITOS|ABONOS)(?:\s*\(\s*\+\s*\))?(?!\s*(?:EN\s+EFECTIVO|POR|DE\s+NOMINA))/g, /(?:\(\s*\+\s*\)\s*)?CREDITOS\b/g, /\bENTRADAS\b/g, /DINERO\s+QUE\s+(?:ENTRO|RECIBISTE)/g,
+    /(?:TOTAL\s+DE\s+)?\bINGRESOS\b(?!\s+(?:MENSUALES|BRUTOS|NETOS|ANUALES))/g],
   total_retiros_cargos: [/TOTAL\s+(?:DE\s+)?(?:RETIROS|CARGOS)(?:\s*\/\s*(?:RETIROS|CARGOS))?/g, /(?:\(\s*-\s*\)\s*)?RETIROS\s*(?:\/|Y)\s*CARGOS(?:\s*\(\s*-\s*\))?/g,
-    /(?:\(\s*-\s*\)\s*|-\s*)?(?:RETIROS|CARGOS)(?:\s*\(\s*-\s*\))?(?!\s*(?:EN\s+EFECTIVO|POR|DE\s+NOMINA|OBJETADOS))/g, /(?:\(\s*-\s*\)\s*)?DEBITOS\b/g, /\bSALIDAS\b/g, /DINERO\s+QUE\s+(?:SALIO|GASTASTE|ENVIASTE)/g],
+    /(?:\(\s*-\s*\)\s*|-\s*)?(?:RETIROS|CARGOS)(?:\s*\(\s*-\s*\))?(?!\s*(?:EN\s+EFECTIVO|POR|DE\s+NOMINA|OBJETADOS))/g, /(?:\(\s*-\s*\)\s*)?DEBITOS\b/g, /\bSALIDAS\b/g, /DINERO\s+QUE\s+(?:SALIO|GASTASTE|ENVIASTE)/g,
+    /(?:TOTAL\s+DE\s+)?\bEGRESOS\b/g, /(?:TOTAL\s+DE\s+)?\bGASTOS\b(?!\s+DE\s+COBRANZA)/g],
   saldo_final: [/SALDO\s+FINAL(?:\s+DEL\s+PERIODO)?/g, /SALDO\s+AL\s+FINAL(?:\s+DEL\s+PERIODO)?/g, /SALDO\s+AL\s+CORTE/g, /SALDO\s+(?:A\s+LA\s+)?FECHA\s+DE\s+CORTE/g, /SALDO\s+ACTUAL/g, /SALDO\s+NUEVO/g, /NUEVO\s+SALDO/g,
     /SALDO\s+AL\s+(?=\d)/g, /SALDO\s+(?:TOTAL\s+)?(?:AL\s+)?CIERRE/g],
 };
@@ -351,8 +438,31 @@ function candidatosEdo(lineas, campo, pag) {
   return out;
 }
 const cuadran = (a, b, c, d) => Math.abs(a + b - c - d) <= Math.max(1, 0.005 * Math.max(Math.abs(d), 1));
-/** Elige los cuatro montos del resumen: la combinación que cuadra y tiene más puntos. */
-function elegirSaldos(cands) {
+/** Montos que algunos bancos ponen aparte en el resumen y también mueven el saldo. signo: −1 se resta, +1 se suma. */
+const ETQ_EXTRA = [["comisiones", -1, /(?:TOTAL\s+(?:DE\s+)?)?COMISIONES?(?:\s+(?:COBRADAS|DEL\s+PERIODO))?/], ["IVA", -1, /\bI\.?\s?V\.?\s?A\.?(?![A-Z])(?:\s+(?:DE|SOBRE)\s+COMISIONES)?/],
+  ["ISR retenido", -1, /\bI\.?S\.?R\.?(?![A-Z])(?:\s+RETENIDO)?/], ["intereses", 1, /INTERESES\s+(?:GANADOS|A\s+FAVOR|PAGADOS|NETOS|DEL\s+PERIODO)|RENDIMIENTOS?\s+(?:GANADOS|PAGADOS|DEL\s+PERIODO)/]];
+function extrasEdo(paginas) {
+  const out = [];
+  paginas.forEach((p, pag) => p.lineas.slice(0, 90).forEach((l, k) => {
+    if (empiezaConFecha(l.P)) return;
+    for (const [nombre, signo, re] of ETQ_EXTRA) {
+      const m = re.exec(l.P); if (!m) continue;
+      const x = R.montos(l.P).find((y) => y.i >= m.index + m[0].length && y.i - (m.index + m[0].length) < 90);
+      if (x && Math.abs(x.v) >= 0.01 && !out.some((o) => o.nombre === nombre && Math.abs(o.v - Math.abs(x.v)) < 0.005)) out.push({ nombre, signo, v: Math.abs(x.v), ev: evid(l), loc: `${pag}:${k}:${x.i}` });
+    }
+  }));
+  return out.slice(0, 6);
+}
+/** Todos los montos del resumen (renglones que no son movimientos), para encontrar uno calculado. */
+function montosResumen(paginas) {
+  const out = [];
+  paginas.forEach((p, pag) => p.lineas.slice(0, 90).forEach((l, k) => { if (!empiezaConFecha(l.P)) for (const x of R.montos(l.P)) out.push({ v: x.v, ev: evid(l), loc: `${pag}:${k}:${x.i}` }); }));
+  return out;
+}
+/** Elige los cuatro montos del resumen: la combinación que cuadra y tiene más puntos.
+ *  Si no cuadra, prueba contando comisiones, IVA, ISR o intereses que vengan aparte; y si falta un monto, lo calcula
+ *  con los otros tres y solo lo acepta si ese monto exacto aparece impreso en el resumen. */
+function elegirSaldos(cands, extras = [], resumen = []) {
   const top = {};
   for (const k of Object.keys(ETQ_EDO)) {
     const vistos = new Map();
@@ -369,8 +479,62 @@ function elegirSaldos(cands) {
     if (!mejor || s > mejor.s) mejor = { s, sel: [a, b, c, d] };
   }
   if (mejor) return { cuadra: true, sel: mejor.sel };
+  // con comisiones / IVA / ISR / intereses aparte
+  const subconjuntos = [];
+  for (let mask = 1; mask < 1 << extras.length; mask++) subconjuntos.push(extras.filter((_, i) => mask & (1 << i)));
+  for (const a of SI) for (const b of AB) for (const c of CA) for (const d of SF) {
+    if (new Set([a.loc, b.loc, c.loc, d.loc]).size < 4) continue;
+    const va = a.neg ? -a.v : a.v, vd = d.neg ? -d.v : d.v;
+    for (const xs of subconjuntos) {
+      if (xs.some((x) => [a.loc, b.loc, c.loc, d.loc].includes(x.loc))) continue;
+      const ajuste = xs.reduce((t, x) => t + x.signo * x.v, 0);
+      if (!cuadran(va + ajuste, b.v, c.v, vd)) continue;
+      const s = a.s + b.s + c.s + d.s - 0.5 * xs.length;
+      if (!mejor || s > mejor.s) mejor = { s, sel: [a, b, c, d], extras: xs };
+    }
+  }
+  if (mejor) return { cuadra: true, sel: mejor.sel, extras: mejor.extras };
+  // falta uno: calcularlo con los otros tres y buscarlo impreso
+  const listas = [SI, AB, CA, SF];
+  for (let f = 0; f < 4; f++) {
+    const otras = listas.map((l, i) => (i === f ? [null] : l.slice(0, 3)));
+    for (const a of otras[0]) for (const b of otras[1]) for (const c of otras[2]) for (const d of otras[3]) {
+      const sel = [a, b, c, d], usadas = sel.filter(Boolean);
+      if (usadas.length < 3 || new Set(usadas.map((x) => x.loc)).size < 3) continue;
+      const v = (x) => (x.neg ? -x.v : x.v);
+      const objetivo = [() => v(d) + c.v - b.v, () => v(d) - v(a) + c.v, () => v(a) + b.v - v(d), () => v(a) + b.v - c.v][f]();
+      const hallado = resumen.find((x) => Math.abs(Math.abs(x.v) - Math.abs(objetivo)) < 0.005 && !usadas.some((u) => u.loc === x.loc) && Math.abs(objetivo) >= 0.01);
+      if (!hallado) continue;
+      const s = usadas.reduce((t, x) => t + x.s, 0);
+      if (!mejor || s > mejor.s) { const n = { v: Math.abs(objetivo), neg: objetivo < 0, s: 0, ev: `calculado con los otros tres montos; aparece impreso en: ${hallado.ev}`, loc: hallado.loc, calculado: true }; sel[f] = n; mejor = { s, sel: [...sel] }; }
+    }
+  }
+  if (mejor) return { cuadra: true, sel: mejor.sel, calculado: true };
   return { cuadra: false, sel: [SI[0], AB[0], CA[0], SF[0]] };
 }
+/** Suma de los abonos y cargos de la tabla de movimientos (columnas CARGOS / ABONOS bajo su encabezado). */
+const COL_AB = /\b(ABONOS?|DEPOSITOS?|CREDITOS?|ENTRADAS|INGRESOS)\b/, COL_CA = /\b(CARGOS?|RETIROS?|DEBITOS?|SALIDAS|EGRESOS)\b/;
+function sumaMovimientos(paginas) {
+  let cols = null, ab = 0, ca = 0, nAb = 0, nCa = 0;
+  for (const p of paginas) for (const l of p.lineas) {
+    const sAb = l.segs.find((sg) => COL_AB.test(plano(sg.t)) && plano(sg.t).length < 25), sCa = l.segs.find((sg) => COL_CA.test(plano(sg.t)) && plano(sg.t).length < 25);
+    if (sAb && sCa && sAb !== sCa && /FECHA|SALDO|CONCEPTO|DESCRIPCION|DETALLE|REFERENCIA/.test(l.P)) {
+      const sSal = l.segs.find((sg) => /^SALDO(\s+(FINAL|DISPONIBLE|ACTUAL))?$/.test(plano(sg.t)));
+      cols = [["ab", sAb], ["ca", sCa], ...(sSal ? [["saldo", sSal]] : [])].map(([k, sg]) => ({ k, x0: sg.x0, x1: sg.x1, xc: (sg.x0 + sg.x1) / 2 }));
+      continue;
+    }
+    if (!cols || !empiezaConFecha(l.P) || /SALDO\s+(ANTERIOR|INICIAL|FINAL|AL\s+CORTE)/.test(l.P)) continue;
+    for (const x of R.montos(l.P)) {
+      const a = R.xDe(l, x.i), b = R.xDe(l, x.j), c = (a + b) / 2;
+      let mejor = null, md = Infinity;
+      for (const col of cols) { const d = Math.min(Math.abs(b - col.x1), Math.abs(c - col.xc), Math.abs(a - col.x0)); if (d < md) { md = d; mejor = col; } }
+      if (!mejor || md > 45) continue;
+      if (mejor.k === "ab") { ab += Math.abs(x.v); nAb++; } else if (mejor.k === "ca") { ca += Math.abs(x.v); nCa++; }
+    }
+  }
+  return cols && nAb + nCa ? { ab: Math.round(ab * 100) / 100, ca: Math.round(ca * 100) / 100, nAb, nCa } : null;
+}
+const TARJETA = [/TARJETA\s+DE\s+CREDITO/, /LIMITE\s+DE\s+CREDITO/, /PAGO\s+MINIMO/, /PAGO\s+PARA\s+NO\s+GENERAR\s+INTERESES/, /CREDITO\s+DISPONIBLE/, /FECHA\s+LIMITE\s+DE\s+PAGO/];
 /** Período del estado de cuenta. */
 function periodoEdo(lineas) {
   const L = lineas.slice(0, 80);
@@ -413,7 +577,11 @@ function bancoEdo(lineas, todo) {
   const clabe = clabeEdo(lineas);
   if (clabe && BANCO_CLABE[clabe.slice(0, 3)]) { const b = BANCO_CLABE[clabe.slice(0, 3)]; cuenta[b] = (cuenta[b] || 0) + 4; }
   const orden = Object.entries(cuenta).sort((a, b) => b[1] - a[1]);
-  if (!orden.length) { for (const [b, re] of BANCOS) if (re.test(todo)) return b; return null; }
+  if (!orden.length) {          // sin nombre en el encabezado: el que más aparezca fuera de los movimientos (un SPEI de otro banco no cuenta)
+    const fuera = todo.split("\n").filter((t) => !empiezaConFecha(t) && !/SPEI|TRANSFERENCIA|TRASPASO|ENVIADO|RECIBIDO|PAGO\s+A|\bREF\b/.test(t)).join("\n");
+    for (const [b, re] of BANCOS) if (re.test(fuera)) return b;
+    return null;
+  }
   return orden[0][0];
 }
 function clabeEdo(lineas) {
@@ -492,8 +660,18 @@ R.leerEstados = function (paginas) {
     const lineas = g.paginas.flatMap((p) => p.lineas);
     const cands = {};
     for (const k of Object.keys(ETQ_EDO)) cands[k] = g.paginas.flatMap((p, i) => candidatosEdo(p.lineas, k, i));
-    const el = elegirSaldos(cands);
-    const [si, ab, ca, sf] = el.sel;
+    const el = elegirSaldos(cands, extrasEdo(g.paginas), montosResumen(g.paginas));
+    let [si, ab, ca, sf] = el.sel;
+    const mov = sumaMovimientos(g.paginas);
+    const cerca = (a, b) => Math.abs(a - b) <= Math.max(1, 0.002 * Math.abs(b));
+    // sin total de abonos en el resumen (o no cuadra): se usa la suma de la tabla de movimientos si con ella cuadran los saldos
+    let deMovs = false;
+    if ((!el.cuadra || !ab) && mov?.nAb && si && sf) {
+      const vSi = si.neg ? -si.v : si.v, vSf = sf.neg ? -sf.v : sf.v, vCa = ca && el.cuadra ? ca.v : mov.ca;
+      if (cuadran(vSi, mov.ab, vCa, vSf)) { ab = { v: mov.ab, s: 0, ev: `suma de ${mov.nAb} abono(s) de la tabla de movimientos (el resumen no trae el total)` }; if (!ca || !el.cuadra) ca = { v: mov.ca, s: 0, ev: `suma de ${mov.nCa} cargo(s) de la tabla de movimientos` }; deMovs = true; }
+    }
+    const top = g.paginas[0].lineas.slice(0, 70).map((l) => l.P).join("\n");
+    const tarjeta = TARJETA.filter((re) => re.test(top)).length >= 2;
     const per = g.per || periodoEdo(lineas);
     const tit = titularEdo(g.paginas[0].lineas), cta = cuentaEdo(lineas);
     const banco = bancoEdo(g.paginas[0].lineas, todo);
@@ -502,20 +680,30 @@ R.leerEstados = function (paginas) {
       periodo_inicio: per?.inicio || null, periodo_fin: per?.fin || null,
       saldo_inicial: si ? (si.neg ? -si.v : si.v) : null, total_depositos_abonos: ab ? ab.v : null,
       total_retiros_cargos: ca ? ca.v : null, saldo_final: sf ? (sf.neg ? -sf.v : sf.v) : null,
-      evidencia_total: ab?.ev || null, suma_abonos_movimientos: null,
+      evidencia_total: ab?.ev || null, suma_abonos_movimientos: mov?.nAb ? mov.ab : null,
+      tarjeta_credito: tarjeta || undefined,
     };
     const ev = { banco: banco ? "nombre del banco en el encabezado" : null, titular: tit?.ev, cuenta_terminacion: cta?.ev, periodo_fin: per?.ev, saldo_inicial: si?.ev,
       total_depositos_abonos: ab?.ev, total_retiros_cargos: ca?.ev, saldo_final: sf?.ev };
     const conf = {};
-    for (const k of ["saldo_inicial", "total_depositos_abonos", "total_retiros_cargos", "saldo_final"]) conf[k] = sec[k] == null ? null : el.cuadra ? "alta" : "media";
+    const cuadra = el.cuadra || deMovs;
+    for (const [k, x] of [["saldo_inicial", si], ["total_depositos_abonos", ab], ["total_retiros_cargos", ca], ["saldo_final", sf]]) conf[k] = sec[k] == null ? null : cuadra && !x?.calculado && !(deMovs && x === ab) ? "alta" : "media";
     conf.titular = tit ? (tit.s >= 4 ? "alta" : "media") : null;
     conf.periodo_fin = per ? "alta" : null;
     const dudas = [];
-    if (!el.cuadra && [si, ab, ca, sf].every(Boolean)) dudas.push("los cuatro montos del resumen no cuadran (inicial + abonos − cargos ≠ final); revisa el resumen del estado de cuenta");
+    if (!cuadra && [si, ab, ca, sf].every(Boolean)) dudas.push("los cuatro montos del resumen no cuadran (inicial + abonos − cargos ≠ final); revisa el resumen del estado de cuenta");
+    if (el.extras?.length) dudas.push(`los saldos cuadran contando aparte: ${el.extras.map((x) => `${x.nombre} ${MXN.format(x.v)}`).join(", ")}`);
+    if (deMovs) dudas.push(`el resumen no trae el total de abonos: se sumaron los ${mov.nAb} abonos de la tabla de movimientos (con eso los saldos cuadran)`);
+    const calc = [["saldo inicial", si], ["total de abonos", ab], ["total de cargos", ca], ["saldo final", sf]].find(([, x]) => x?.calculado);
+    if (calc) dudas.push(`el ${calc[0]} no tenía etiqueta clara: se calculó con los otros tres montos y ese monto aparece impreso en el resumen`);
+    if (cuadra && !deMovs && mov && ab && ca && mov.nAb >= 3 && cerca(mov.ca, ca.v) && !cerca(mov.ab, ab.v))
+      dudas.push(`la suma de los abonos de la tabla de movimientos (${MXN.format(mov.ab)}) no es igual al total del resumen (${MXN.format(ab.v)}); compara el resumen con los movimientos`);
+    if (tarjeta) dudas.push("es estado de cuenta de TARJETA DE CRÉDITO: sus pagos y abonos no son ingresos del cliente; no entra al promedio");
     if (cta?.deClabe) dudas.push("la terminación de la cuenta salió de la CLABE");
     const n = g.paginas.length;
-    return { tipo: "estado_cuenta", descripcion: `Estado de cuenta ${banco || ""} ${per?.fin ? per.fin.slice(0, 7) : ""}`.replace(/\s+/g, " ").trim() + (n > 1 ? ` (${n} páginas)` : ""),
-      legible: true, estado_cuenta: sec, dudas, evidencia: ev, confianza: conf, cuadra: el.cuadra };
+    const abVerificado = cuadra && !deMovs && mov && ab && mov.nAb >= 1 && cerca(mov.ab, ab.v);
+    return { tipo: "estado_cuenta", descripcion: `Estado de cuenta ${tarjeta ? "de tarjeta de crédito " : ""}${banco || ""} ${per?.fin ? per.fin.slice(0, 7) : ""}`.replace(/\s+/g, " ").trim() + (n > 1 ? ` (${n} páginas)` : ""),
+      legible: true, estado_cuenta: sec, dudas, evidencia: ev, confianza: conf, cuadra, abVerificado };
   });
 };
 
@@ -594,7 +782,7 @@ const ETQ_SOL = {
   ciudad: /^CIUDAD$|^POBLACION|^LOCALIDAD/,
   estado: /^ESTADO$|^ENTIDAD(\s+FEDERATIVA)?$/,
   curp: /^CURP/, rfc: /^R\.?\s?F\.?\s?C\.?/,
-  fecha_nacimiento: /FECHA\s+DE\s+NACIMIENTO|F\.?\s*NAC/,
+  fecha_nacimiento: /FECHA\s+(?:DE\s+)?NACIMIENTO|F\.?\s*NAC|^NACIMIENTO$/,
   dia: /^DIA$/, mes: /^MES$/, anio: /^ANO$/,
 };
 /** Para cada campo del formulario, su sección (solicitante, referencias…) según el título más cercano arriba. */
@@ -954,8 +1142,11 @@ R.leerComprobante = function (paginas) {
    ============================================================ */
 /** paginas: [{lineas, campos?, ocr?}] → documentos. Junta páginas seguidas del mismo tipo. */
 R.leerDocumentos = function (paginas) {
+  if (R.pareceXfa(paginas)) return [{ tipo: "otro", xfa: true, descripcion: "Formulario XFA (Adobe LiveCycle)", legible: true,
+    dudas: ["es un formulario XFA y no trae datos que se puedan leer aquí. Ábrelo en Adobe Acrobat Reader, usa Imprimir → «Microsoft Print to PDF» (o «Guardar como PDF») y sube ese PDF nuevo"] }];
   const tipos = paginas.map((p) => {
     const sin = p.lineas.filter((l) => !empiezaConFecha(l.P));        // los movimientos («PAGO CFE», «TELMEX») no dicen qué documento es
+    if (p.xfa) { const c = R.clasificar(sin.map((l) => l.P).join("\n")); return c.tipo === "otro" ? { tipo: "solicitud", puntos: c.puntos } : c; }   // los formularios XFA casi siempre son solicitudes
     return R.clasificar(sin.map((l) => l.P).join("\n") + "\n" + (p.campos || []).map((c) => plano(c.etiqueta)).join("\n"), sin.slice(0, 15).map((l) => l.P).join("\n"));
   });
   // páginas sin tipo claro siguen al documento anterior (anexos, movimientos, letra chica)
@@ -1074,7 +1265,8 @@ R.armarFicha = function (docs) {
     if (e.periodo_fin && vistos.has(k)) continue; vistos.add(k); estados.push(Object.assign({ _doc: d }, e));
   }
   estados.sort((a, b) => (b.periodo_fin || "").localeCompare(a.periodo_fin || ""));
-  const conTotal = estados.filter((e) => e.total_depositos_abonos != null), usados = conTotal.slice(0, 3);
+  for (const e of estados) if (e.tarjeta_credito) avisos.push(`${e.banco || "Estado de cuenta"} ${e.periodo_fin || ""}: es de tarjeta de crédito; no entra al promedio de abonos.`);
+  const conTotal = estados.filter((e) => e.total_depositos_abonos != null && !e.tarjeta_credito), usados = conTotal.slice(0, 3);
   for (const e of estados) if (e.total_depositos_abonos == null) avisos.push(`Estado de cuenta ${e.banco || ""} ${e.periodo_fin || ""}: no se encontró el total de abonos; no entra al promedio.`);
   if (usados.length && usados.length < 3) avisos.push(`Solo hay ${usados.length} estado(s) de cuenta con total; el promedio usa esos.`);
   const promedio = usados.length ? usados.reduce((s, e) => s + e.total_depositos_abonos, 0) / usados.length : null;
@@ -1096,9 +1288,11 @@ R.armarFicha = function (docs) {
   if (nombre && usados.some((e) => e.titular) && usados.every((e) => !e.titular || mismoNombre(nombre, e.titular))) verificados.push("El titular de los estados de cuenta coincide con el cliente.");
   for (const d of docs) for (const x of d.dudas || []) avisos.push(`${ETIQ[d.tipo]} · ${x}`);
   // Saldos
-  const cuadra = (e) => [e.saldo_inicial, e.total_depositos_abonos, e.total_retiros_cargos, e.saldo_final].every((x) => x != null) ? cuadran(e.saldo_inicial, e.total_depositos_abonos, e.total_retiros_cargos, e.saldo_final) : null;
+  const cuadra = (e) => [e.saldo_inicial, e.total_depositos_abonos, e.total_retiros_cargos, e.saldo_final].every((x) => x != null) ? (e._doc?.cuadra ?? cuadran(e.saldo_inicial, e.total_depositos_abonos, e.total_retiros_cargos, e.saldo_final)) : null;
   const conSaldos = usados.filter((e) => cuadra(e) !== null);
   if (conSaldos.length && conSaldos.every((e) => cuadra(e))) verificados.push(conSaldos.length === usados.length ? (usados.length === 1 ? "Los saldos del estado de cuenta cuadran (inicial + abonos − cargos = final)." : `Los saldos cuadran en los ${usados.length} estados de cuenta (inicial + abonos − cargos = final).`) : `Los saldos cuadran en ${conSaldos.length} de los ${usados.length} estados de cuenta.`);
+  const conMovs = usados.filter((e) => e._doc?.abVerificado);
+  if (conMovs.length) verificados.push(conMovs.length === usados.length ? "El total de abonos coincide con la suma de los movimientos del estado de cuenta." : `En ${conMovs.length} de ${usados.length} estados de cuenta el total de abonos coincide con la suma de los movimientos.`);
   const grupos = {};
   for (const e of estados) if (e.periodo_fin) (grupos[`${(e.banco || "").toLowerCase()}|${e.cuenta_terminacion || ""}`] ||= []).push(e);
   let pares = 0, rotos = 0;

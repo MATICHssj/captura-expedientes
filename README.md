@@ -36,8 +36,9 @@ sean seguidos, que la CURP corresponda al nombre y la fecha, que la INE esté vi
 ## Versión sin IA (sin tokens, sin límite)
 
 En **https://matichssj.github.io/captura-expedientes/sin-ia/** está la versión que lee todo con reglas de código y un
-lector de fotos que corre en el navegador: no necesita clave de API, no gasta tokens y no tiene límite de documentos.
-Ver [`sin-ia/README.md`](sin-ia/README.md).
+lector de fotos que corre en el dispositivo: no necesita clave de API, no gasta tokens y no tiene límite de documentos.
+Se **instala como app** (Android, iPhone y computadora), funciona **sin internet** y en Android recibe archivos desde
+el menú Compartir de WhatsApp. Ver [`sin-ia/README.md`](sin-ia/README.md).
 
 ## Cómo usarla
 

@@ -5,9 +5,16 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Captura de Expedientes Local</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Captura de Expedientes"%3E%3Crect width="64" height="64" rx="14" fill="#116d4e"/%3E%3Cpath d="M17 10h20.5L48 20.5V51a3 3 0 0 1-3 3H17a3 3 0 0 1-3-3V13a3 3 0 0 1 3-3z" fill="#ffffff"/%3E%3Cpath d="M37.5 10v8a2.5 2.5 0 0 0 2.5 2.5h8z" fill="#bfe0d2"/%3E%3Cpath d="M19.5 29.5l2.6-4.6a2 2 0 0 1 1.7-1h8.4a2 2 0 0 1 1.7 1l2.6 4.6h.9a1.6 1.6 0 0 1 1.6 1.6V35h-21.6v-3.9a1.6 1.6 0 0 1 1.6-1.6z" fill="#116d4e"/%3E%3Ccircle cx="23.6" cy="35.4" r="2.6" fill="#116d4e" stroke="#ffffff" stroke-width="1.2"/%3E%3Ccircle cx="34.4" cy="35.4" r="2.6" fill="#116d4e" stroke="#ffffff" stroke-width="1.2"/%3E%3Crect x="19" y="41.5" width="15" height="2.6" rx="1.3" fill="#9cc9b6"/%3E%3Crect x="19" y="46.5" width="10" height="2.6" rx="1.3" fill="#9cc9b6"/%3E%3Ccircle cx="45" cy="45" r="11" fill="#f2b84b" stroke="#116d4e" stroke-width="3"/%3E%3Cpath d="M39.6 45.2l3.6 3.6 6.6-7" fill="none" stroke="#116d4e" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/%3E%3C/svg%3E">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Condensed:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="icon" type="image/png" sizes="32x32" href="iconos/favicon-32.png">
+<link rel="apple-touch-icon" href="iconos/apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#116d4e">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Expedientes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="description" content="Lee los documentos del cliente y arma la ficha. Sin IA en línea, sin tokens, sin límite y sin internet.">
+<link rel="stylesheet" href="fuentes/fuentes.css">
 <style>
 body{margin:0}
 
@@ -72,6 +79,14 @@ header.top p { margin: 4px 0 0; color: var(--muted); max-width: 62ch; }
 
 .banner { border-radius: var(--r); padding: 12px 16px; background: var(--bad-soft); color: var(--ink); border: 1px solid var(--bad); }
 .banner.warn { background: var(--warn-soft); border-color: var(--warn); }
+.banner.info { background: var(--accent-soft); border-color: var(--accent); display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; }
+.banner.info p { margin: 0; max-width: 70ch; }
+.banner.info ol { margin: 6px 0 0; padding-left: 20px; }
+.estado-app { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; font-family: var(--f-data); font-size: .72rem; letter-spacing: .04em; color: var(--muted); }
+.estado-app::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--line); flex: none; }
+.estado-app.ok::before { background: var(--accent); }
+.estado-app.wait::before { background: var(--warn); }
+@media (display-mode: standalone) { body { padding-top: max(20px, env(safe-area-inset-top, 0px)); } }
 
 .grid { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 20px; align-items: start; }
 @media (max-width: 880px) { .grid { grid-template-columns: minmax(0, 1fr); } }
@@ -190,16 +205,19 @@ td.cuadra { color: var(--accent); font-size: .78rem; }
       <div class="marca"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" class="logo" aria-hidden="true" focusable="false"><rect width="64" height="64" rx="14" fill="#116d4e"/><path d="M17 10h20.5L48 20.5V51a3 3 0 0 1-3 3H17a3 3 0 0 1-3-3V13a3 3 0 0 1 3-3z" fill="#ffffff"/><path d="M37.5 10v8a2.5 2.5 0 0 0 2.5 2.5h8z" fill="#bfe0d2"/><path d="M19.5 29.5l2.6-4.6a2 2 0 0 1 1.7-1h8.4a2 2 0 0 1 1.7 1l2.6 4.6h.9a1.6 1.6 0 0 1 1.6 1.6V35h-21.6v-3.9a1.6 1.6 0 0 1 1.6-1.6z" fill="#116d4e"/><circle cx="23.6" cy="35.4" r="2.6" fill="#116d4e" stroke="#ffffff" stroke-width="1.2"/><circle cx="34.4" cy="35.4" r="2.6" fill="#116d4e" stroke="#ffffff" stroke-width="1.2"/><rect x="19" y="41.5" width="15" height="2.6" rx="1.3" fill="#9cc9b6"/><rect x="19" y="46.5" width="10" height="2.6" rx="1.3" fill="#9cc9b6"/><circle cx="45" cy="45" r="11" fill="#f2b84b" stroke="#116d4e" stroke-width="3"/><path d="M39.6 45.2l3.6 3.6 6.6-7" fill="none" stroke="#116d4e" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg><div>
         <div class="eyebrow">Sin IA en línea · sin tokens · sin límite</div>
         <h1>Captura de Expedientes</h1>
+        <div class="estado-app" id="estado-app" role="status" hidden></div>
       </div></div>
-      <p>Arrastra la INE, la solicitud, la cotización, el comprobante de domicilio y los estados de cuenta. Se leen con reglas y con un lector de fotos que corre en tu propia computadora: sube 10, 20 o los que quieras.</p>
+      <p>Arrastra la INE, la solicitud, la cotización, el comprobante de domicilio y los estados de cuenta. Se leen con reglas y con un lector de fotos que corre en tu propio dispositivo, sin internet: sube 10, 20 o los que quieras.</p>
     </div>
     <div class="actions">
+      <button class="btn primary" id="instalar" type="button" hidden>Instalar app</button>
       <button class="btn" id="ejemplo" type="button">Ver ejemplo</button>
       <button class="btn" id="nuevo" type="button">Nuevo expediente</button>
     </div>
   </header>
 
   <div id="banner" class="banner" hidden></div>
+  <div id="banner-app" class="banner info" role="status" hidden></div>
 
   <div class="grid">
     <section class="panel" aria-labelledby="h-docs">
@@ -468,6 +486,81 @@ $("csv").addEventListener("click", async () => {
 });
 render();
 window.claude?.use?.("downloads").then((d) => { S.downloads = d; }).catch(() => {});
+
+/* ---------- App instalable: sin internet, Instalar, Compartir desde WhatsApp y Abrir con ---------- */
+const enMarco = (() => { try { return window.top !== window; } catch { return true; } })();
+const instalada = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const esIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+function estadoApp(texto, clase) { const e = $("estado-app"); e.textContent = texto; e.className = "estado-app " + (clase || ""); e.hidden = !texto; }
+function bannerApp(...hijos) { const b = $("banner-app"); b.replaceChildren(...hijos); b.hidden = !hijos.length; }
+let promptInstalar = null;
+window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); promptInstalar = e; $("instalar").hidden = false; });
+window.addEventListener("appinstalled", () => { promptInstalar = null; $("instalar").hidden = true; bannerApp(); aviso("App instalada"); });
+if (!enMarco && !instalada() && esIOS) $("instalar").hidden = false;           // en iPhone no hay botón del navegador: se explica cómo
+$("instalar").addEventListener("click", async () => {
+  if (promptInstalar) { const p = promptInstalar; promptInstalar = null; p.prompt(); const r = await p.userChoice.catch(() => null); if (r?.outcome === "accepted") $("instalar").hidden = true; else promptInstalar = p; return; }
+  bannerApp(el("div", {}, el("p", {}, el("strong", {}, "Para instalarla en el iPhone o iPad (en Safari):")),
+    el("ol", {}, el("li", {}, "Toca el botón Compartir (el cuadro con la flecha hacia arriba)."), el("li", {}, "Elige «Agregar a pantalla de inicio»."), el("li", {}, "Toca «Agregar». Queda como app, con su ícono."))),
+    el("button", { className: "btn small", type: "button", onclick: () => bannerApp() }, "Entendido"));
+});
+// Archivos compartidos desde otra app (Android: Compartir → Expedientes)
+async function tomarCompartidos() {
+  if (!new URLSearchParams(location.search).has("compartido") || !("caches" in window)) return;
+  history.replaceState(null, "", location.pathname);
+  try {
+    const c = await caches.open("expedientes-compartidos"), lista = [];
+    for (const req of await c.keys()) {
+      const r = await c.match(req); if (!r) continue;
+      lista.push(new File([await r.blob()], decodeURIComponent(r.headers.get("x-nombre") || "archivo"), { type: r.headers.get("content-type") || "" }));
+      await c.delete(req);
+    }
+    if (lista.length) { agregar(lista); aviso(lista.length === 1 ? "Recibí 1 archivo" : `Recibí ${lista.length} archivos`); }
+    else aviso("No llegó ningún archivo; vuelve a compartirlo");
+  } catch { aviso("No se pudieron recibir los archivos compartidos"); }
+}
+// «Abrir con → Expedientes» en la computadora
+if ("launchQueue" in window) window.launchQueue.setConsumer(async (p) => {
+  if (!p.files?.length) return;
+  const lista = []; for (const h of p.files) { try { lista.push(await h.getFile()); } catch {} }
+  if (lista.length) agregar(lista);
+});
+// Copia en el dispositivo para usarla sin internet
+let recargar = false;
+async function prepararSinInternet() {
+  if (enMarco || !("serviceWorker" in navigator) || !(location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) return;
+  let reg;
+  try { reg = await navigator.serviceWorker.register("sw.js"); } catch { return; }
+  const ofrecer = (w) => bannerApp(el("p", {}, "Hay una versión nueva de la app."),
+    el("button", { className: "btn small primary", type: "button", onclick: () => { if (S.corriendo) { aviso("Espera a que termine de leer"); return; } recargar = true; w.postMessage("activar"); } }, "Actualizar"));
+  if (reg.waiting && navigator.serviceWorker.controller) ofrecer(reg.waiting);
+  reg.addEventListener("updatefound", () => {
+    const w = reg.installing; if (!w) return;
+    if (navigator.serviceWorker.controller) estadoApp("Bajando la versión nueva…", "wait");
+    else estadoApp("Guardando la app en este dispositivo…", "wait");
+    w.addEventListener("statechange", () => {
+      if (w.state === "installed" && navigator.serviceWorker.controller) ofrecer(w);
+      if (w.state === "activated" || w.state === "installed") revisarCopia();
+    });
+  });
+  navigator.serviceWorker.addEventListener("controllerchange", () => { if (recargar) location.reload(); else revisarCopia(); });
+  navigator.serviceWorker.addEventListener("message", (e) => {
+    if (e.data?.tipo !== "estado") return;
+    const faltan = e.data.faltan || [];
+    if (!faltan.length) estadoApp("Lista para usarse sin internet", "ok");
+    else if (faltan.some((u) => /reglas|lector|pdf\./.test(u))) estadoApp("Abre la app con internet una vez para guardarla", "wait");
+    else estadoApp("Sin internet lee PDFs; las fotos necesitan conexión la primera vez", "wait");
+  });
+  revisarCopia();
+  if (instalada() && navigator.storage?.persist) navigator.storage.persist().catch(() => {});
+  setInterval(() => reg.update().catch(() => {}), 6 * 3600 * 1000);
+}
+async function revisarCopia() {
+  const r = await navigator.serviceWorker.ready.catch(() => null);
+  (navigator.serviceWorker.controller || r?.active)?.postMessage("estado");
+}
+window.addEventListener("offline", () => aviso("Sin internet: la app sigue funcionando"));
+tomarCompartidos();
+prepararSinInternet();
 }
 </script>
 

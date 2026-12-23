@@ -556,9 +556,7 @@ async function paginasPDF(item, notas, aviso) {
   for (let p = 1; p <= N; p++) {
     aviso?.(N > 1 ? `Leyendo página ${p} de ${N}…` : "Leyendo el PDF…");
     const page = await pdf.getPage(p), vp = page.getViewport({ scale: 1 });
-    const items = (await page.getTextContent()).items;
-    const lineas = Reglas.renglones(items, vp.height);
-    const campos = Reglas.camposFormulario(await page.getAnnotations().catch(() => []), items, vp.height);
+    const { lineas, campos } = await Reglas.paginaPDF(page, p);      // texto con posición (derecho aunque la hoja venga girada) y campos llenados
     let imgMax = 0;
     const ops = await page.getOperatorList().catch(() => null);
     if (ops) for (let i = 0; i < ops.fnArray.length; i++) {
@@ -584,6 +582,11 @@ async function paginasPDF(item, notas, aviso) {
     escaneadas++;
     const r = await leerImagen(img, { foto: false, notas, pref: N > 1 ? `página ${p}: ` : "", aviso: (t) => aviso?.(N > 1 ? `Página ${p} de ${N}: ${t.toLowerCase()}` : t) });
     paginas.push({ etiqueta: `página ${p}`, lineas: r.lineas, campos, ocr: true, conf: r.conf, vista: r.vista, borrosa: r.borrosa, n: p });
+  }
+  if (Reglas.pareceXfa(paginas)) {                // formulario XFA: la página solo dice "Please wait…"; los datos van en un XML adentro
+    let x = null;
+    try { const pako = await libreria("pako"); x = Reglas.paginaXfa(new Uint8Array(await item.file.arrayBuffer()), (b) => pako.inflate(b)); } catch { x = null; }
+    if (x) { notas.push("formulario XFA (Adobe LiveCycle): leí los datos que trae adentro"); return [x]; }
   }
   if (formularios) notas.push(`formulario PDF: leí los campos llenados de ${formularios} página(s)`);
   if (escaneadas && escaneadas < paginas.length) notas.push(`${paginas.length - escaneadas} página(s) con texto exacto y ${escaneadas} escaneada(s) leídas con el lector de fotos`);

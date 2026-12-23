@@ -1,0 +1,50 @@
+{
+  "id": "./",
+  "name": "Captura de Expedientes",
+  "short_name": "Expedientes",
+  "description": "Lee INE, solicitud, cotización, comprobante de domicilio y estados de cuenta y arma la ficha del cliente. Sin IA en línea, sin tokens y sin límite; los documentos no salen del dispositivo.",
+  "lang": "es-MX",
+  "dir": "ltr",
+  "start_url": "./?app=1",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f3f5f7",
+  "theme_color": "#116d4e",
+  "categories": ["business", "finance", "productivity"],
+  "icons": [
+    { "src": "iconos/icono-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "iconos/icono-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "iconos/icono-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "share_target": {
+    "action": "./compartir",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "files": [
+        {
+          "name": "archivos",
+          "accept": ["application/pdf", ".pdf", "image/*", ".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp", ".tif", ".tiff",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".docx",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xlsx", "application/zip", ".zip", "text/plain", ".txt"]
+        }
+      ]
+    }
+  },
+  "file_handlers": [
+    {
+      "action": "./?abrir=1",
+      "accept": {
+        "application/pdf": [".pdf"],
+        "image/jpeg": [".jpg", ".jpeg", ".jfif"],
+        "image/png": [".png"],
+        "image/heic": [".heic", ".heif"],
+        "image/webp": [".webp"],
+        "image/tiff": [".tif", ".tiff"]
+      },
+      "launch_type": "single-client"
+    }
+  ],
+  "launch_handler": { "client_mode": ["focus-existing", "auto"] }
+}
