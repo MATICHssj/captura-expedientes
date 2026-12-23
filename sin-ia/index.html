@@ -86,6 +86,7 @@ header.top p { margin: 4px 0 0; color: var(--muted); max-width: 62ch; }
 .estado-app::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--line); flex: none; }
 .estado-app.ok::before { background: var(--accent); }
 .estado-app.wait::before { background: var(--warn); }
+.estado-app a { color: var(--accent); }
 @media (display-mode: standalone) { body { padding-top: max(20px, env(safe-area-inset-top, 0px)); } }
 
 .grid { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 20px; align-items: start; }
@@ -561,6 +562,11 @@ async function revisarCopia() {
 window.addEventListener("offline", () => aviso("Sin internet: la app sigue funcionando"));
 tomarCompartidos();
 prepararSinInternet();
+if (enMarco) {                       // dentro de otra página (claude.ai): la app instalable vive en su propia dirección
+  const e = $("estado-app");
+  e.replaceChildren("Para instalarla como app y usarla sin internet: ", el("a", { href: "https://matichssj.github.io/captura-expedientes/sin-ia/", target: "_blank", rel: "noopener" }, "ábrela en el navegador"));
+  e.className = "estado-app"; e.hidden = false;
+}
 }
 </script>
 
